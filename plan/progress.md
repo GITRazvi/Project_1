@@ -237,3 +237,22 @@
 - Verified repeated backups, outage retries, and recovery with a shortened
   interval against an isolated PostgreSQL container. Removed its disposable
   containers and database volume; the ignored test archives remain locally.
+
+## 2026-11-28
+
+- Fixed the development API startup failure caused by stale dependencies in the
+  shared Docker volume: ran `npm ci` in the web container and restarted the API.
+  Verified the development API is healthy and `/api/status` reports both API
+  and database available through the web proxy. The production stack still uses
+  older images and was not restarted.
+- Started a manual deployment script that verifies GitHub CI and published images,
+  backs up the database, updates containers, and checks application status.
+- Added `scripts/deploy-home.ps1`: checks the selected SHA and matching clean
+  deployment configuration, verifies successful main-branch CI and publishing,
+  creates and inspects a database archive, pulls both images, starts Compose,
+  and checks the web app and database-aware API status over HTTPS.
+- Verified PowerShell parsing and fail-fast checks for invalid, mismatched, and
+  unverified commits, and confirmed a backup failure prevents container updates.
+  Confirmed GitHub's real job names and tested backup archive creation,
+  inspection, and restore with an isolated disposable database. A real
+  deployment was not run; the test archive remains under `backups/deploy-test/`.

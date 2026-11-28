@@ -40,10 +40,11 @@ continuous integration, and cloud deployment.
   - [x] Publish versioned production images after successful CI and document manual deployment.
   - [x] Add database backup and safe restore tooling.
   - [x] Schedule local database backups at startup and every 40 days.
+  - [x] Add a verified, backup-first home deployment script.
   - [ ] Apply login limits per LAN device using trusted proxies; verify from two actual devices after deployment.
   - [x] Add note search and tags.
 - [ ] 9. Rebuild selected cloud components on AWS to deepen cloud knowledge.
 
 ## Current focus
 
-Review and deploy the pending home-server improvements and verify distinct LAN client addresses.
+Review and commit the deployment script, then test a real deployment after merging it.

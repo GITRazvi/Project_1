@@ -155,3 +155,11 @@ Run a PostgreSQL client container that creates an archive on service startup
 and every 40 days thereafter, retrying failures hourly. Keep archives in the
 local ignored `backups/` folder without automatic deletion, per the user's
 preference. The database and its local backup still share the PC's failure risk.
+
+## 2026-11-28 — Require verification and a backup before manual deployment
+
+Check GitHub Actions for successful build/test and publication of the selected
+main commit; require matching local deployment files; create and inspect a
+database archive before pulling images. Run health checks over trusted HTTPS
+after Compose starts. Do not automatically roll back migrations or data if a
+deployment fails.
