@@ -129,22 +129,33 @@ with permission to read them. GitHub supports a personal access token (classic)
 with `read:packages`; keep the token private and use `--password-stdin` as
 described in [GitHub's registry authentication guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry).
 
-In PowerShell, replace the example SHA with the full SHA from the successful
-publishing job. The image base must be lowercase:
+In PowerShell 7, replace the example SHA with the full SHA from the successful
+publishing job:
 
 ```powershell
-$env:IMAGE_BASE = 'ghcr.io/gitrazvi/project_1'
-$env:IMAGE_VERSION = '<full-published-commit-sha>'
-docker compose --env-file .env.production -f compose.production.yaml -f compose.registry.yaml pull api web
-docker compose --env-file .env.production -f compose.production.yaml -f compose.registry.yaml up -d --no-build --pull never
+./scripts/deploy-home.ps1 -Version '<full-published-commit-sha>'
 ```
 
-Pull both images successfully before running the second command. Docker replaces
-the API and web containers while keeping the existing database and Caddy
-volumes. The API runs pending migrations before starting. Verify the app and
-status screen afterward. Record the deployed SHA: to return to an earlier
-version, select its SHA and repeat these commands **only after checking database
-migration compatibility**. Rolling back images does not undo migrations.
+The script requires the local checkout's HEAD and deployment configuration to
+match the selected SHA. It uses the GitHub API to verify a successful `main`
+push run with both build/test and publish jobs passing. For a private repository,
+set `GITHUB_TOKEN` securely in the PowerShell session to a token with Actions
+read permission; Docker registry authentication is separate. See [GitHub's
+workflow run API permissions](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow).
+
+The running database must be available before deployment. The script creates a
+backup in `backups/` and checks that PostgreSQL can read its archive directory,
+then pulls both images before starting containers. Archive inspection is not a
+full restore test. Docker preserves the existing database and Caddy volumes,
+and the API runs pending migrations on startup. Finally, the script checks the
+web page and `/api/status` through Caddy over trusted HTTPS. The local Caddy root
+certificate must already be trusted by the Windows user running the script.
+
+If startup or a health check fails, the script reports the backup location and
+stops; containers may already have changed and migrations may already have run.
+It does not automatically roll back. Record the deployed SHA: before returning
+to an earlier version, check database migration compatibility and test the
+recovery plan. Rolling back images does not undo migrations.
 
 Image publishing can be disabled by repository or package permissions, and new
 GHCR packages may be private. Check the Actions job and package settings if the

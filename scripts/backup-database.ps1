@@ -1,7 +1,8 @@
 # Requires PowerShell 7 and a running production Compose database.
 param(
   [string]$OutputDirectory = 'backups',
-  [string]$ProjectName = 'cloud-notes-production'
+  [string]$ProjectName = 'cloud-notes-production',
+  [switch]$PassThru
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -19,5 +20,7 @@ $output = [System.IO.File]::Open($file, [System.IO.FileMode]::CreateNew)
 try { $process.StandardOutput.BaseStream.CopyTo($output) } finally { $output.Dispose() }
 $process.WaitForExit()
 if ($process.ExitCode -ne 0) { throw "Backup failed; incomplete file remains at $file. Do not use it." }
-Write-Output "Backup created: $file"
-Write-Output 'Store a protected copy off this PC. Backups contain account and note data.'
+if ($PassThru) { Write-Output $file } else {
+  Write-Output "Backup created: $file"
+  Write-Output 'Backups contain account and note data; protect access to them.'
+}
