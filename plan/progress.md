@@ -256,3 +256,44 @@
   Confirmed GitHub's real job names and tested backup archive creation,
   inspection, and restore with an isolated disposable database. A real
   deployment was not run; the test archive remains under `backups/deploy-test/`.
+
+## 2026-11-30
+
+- Started a local admin dashboard for backup status, archive listing, and manual
+  backup requests. Administrator privileges will be granted explicitly by the
+  server operator; restore operations remain outside the dashboard's first version.
+- Added an administrator role with an operator-only grant/revoke command, a
+  database-backed single-active backup queue, a read-only archive list, and
+  server-side session/role/origin checks. Caddy serves admin routes on HTTPS
+  port 8443 and blocks them on the normal HTTPS port.
+- Updated the scheduled backup worker to process manual and scheduled jobs and
+  record their status. Verified lint, builds, 14 API/web tests, the browser
+  sign-in layout, and an isolated end-to-end admin login, origin rejection,
+  manual queue, and completed archive. Removed the isolated containers and
+  disposable volumes; ignored test archives remain under `backups/admin-check/`.
+- Restarted the development API for preview; no home production account was
+  granted administrator access and the production stack was not redeployed.
+- At the user's request, created and inspected a pre-update production database
+  backup, then rebuilt and restarted the home Compose stack from the current
+  local working tree. The API and database status checks passed, and the backup
+  worker created a scheduled archive. The home deployment includes uncommitted
+  dashboard changes rather than a published CI image.
+- Created a separate local-only administrator account and verified its login and
+  admin-backup endpoint over trusted HTTPS. Credentials are not recorded here.
+- Started adding a dashboard action to restore a selected recent archive into a
+  newly named database, without changing the live app's database connection.
+- Added admin-only, origin-checked restore jobs with generated database names;
+  the dashboard offers the five newest archives and reports restore history.
+  The worker checks the selected archive and restores only into a new database;
+  it does not change the live app connection or delete an existing database.
+- Verified lint, build, and all 15 API/web tests. In a separate Compose stack,
+  tested a backup containing a marker, successfully restored it to a new database,
+  verified the original and copy, and confirmed an invalid archive is reported
+  as failed. Removed the isolated test containers and disposable volumes; test
+  archives remain under the ignored `backups/restore-check/` directory.
+- Updated the home server from the tested local working tree so the restore
+  selection appears in the dashboard. Created and validated a pre-update
+  database archive, rebuilt the API and web images, and restarted the backup
+  worker. The API and database were healthy, the admin page returned HTTP 200,
+  and the deployed web bundle contained the restore control. These changes are
+  still uncommitted and were not deployed from a published CI image.

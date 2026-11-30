@@ -41,10 +41,12 @@ continuous integration, and cloud deployment.
   - [x] Add database backup and safe restore tooling.
   - [x] Schedule local database backups at startup and every 40 days.
   - [x] Add a verified, backup-first home deployment script.
+  - [x] Add an authenticated admin dashboard for backup status, listing, and manual backups.
+  - [x] Let administrators restore a selected recent archive into a new database.
   - [ ] Apply login limits per LAN device using trusted proxies; verify from two actual devices after deployment.
   - [x] Add note search and tags.
 - [ ] 9. Rebuild selected cloud components on AWS to deepen cloud knowledge.
 
 ## Current focus
 
-Review and commit the deployment script, then test a real deployment after merging it.
+Review and commit the admin dashboard and restore-to-copy changes; the home server is running the tested local build.

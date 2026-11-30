@@ -1,4 +1,5 @@
 import { buildApp } from './app.js';
+import { PostgresAdminBackups } from './admin-backups.js';
 import { PostgresAuthRepository } from './postgres-auth-repository.js';
 import { PostgresNotesRepository } from './postgres-notes-repository.js';
 
@@ -11,10 +12,12 @@ try {
 
   const authRepository = await PostgresAuthRepository.connect(databaseUrl);
   const notesRepository = await PostgresNotesRepository.connect(databaseUrl);
-  const app = buildApp({ notesRepository, authRepository, checkDatabase: () => notesRepository.checkConnection(), trustedProxy: process.env.TRUSTED_PROXY });
+  const adminBackups = new PostgresAdminBackups(databaseUrl, process.env.BACKUP_DIRECTORY ?? '/backups');
+  const app = buildApp({ notesRepository, authRepository, adminBackups, adminOrigin: process.env.ADMIN_ORIGIN, checkDatabase: () => notesRepository.checkConnection(), trustedProxy: process.env.TRUSTED_PROXY });
   app.addHook('onClose', async () => {
     await notesRepository.close();
     await authRepository.close();
+    await adminBackups.close();
   });
   await app.listen({ port, host });
 } catch (error) {

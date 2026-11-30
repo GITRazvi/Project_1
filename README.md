@@ -252,6 +252,46 @@ verify the copy and plan the cutover before changing the live database. Never us
 `docker compose down --volumes` on the production stack unless you intend to
 delete its database and Caddy certificate authority.
 
+## Administrator backup dashboard
+
+The dashboard is served over HTTPS on port 8443 at
+`https://<CADDY_HOST>:8443/admin`. The normal HTTPS port does not serve admin
+routes. It shows the five most recent archives, recent jobs, and can queue a
+manual backup or restore a selected archive into a newly named database. It
+does not download or delete backups, overwrite the live database, switch the
+app automatically, or expose Docker access.
+
+No account is automatically an administrator. After deploying the new images
+and migration, create a normal Cloud Notes account, then grant that **existing**
+account administrator access from PowerShell on the server (replace the email):
+
+```powershell
+docker compose --env-file .env.production -f compose.production.yaml exec -T api node apps/api/dist/admin-role.js 'you@example.com' grant
+```
+
+Use `revoke` instead of `grant` to remove access. Sign in at the admin URL with
+that account. The app and dashboard share a session on the same hostname, so
+logging out from one also invalidates that session on the other. Clients need
+to trust the same Caddy local CA used by the main app, and the Windows firewall
+may need to allow LAN connections to TCP 8443. Do not forward it on the router.
+
+Admin routes check the role on the server for every request; manual requests
+also require the configured admin origin, JSON, and a rate limit. Only one
+backup and one restore can each be queued or running at a time. The backup
+worker polls both queues; if it is stopped, requests can remain pending. Keep a
+single backup worker. An interrupted running job is marked failed after a
+24-hour lease; inspect the worker logs before retrying.
+
+To inspect a backup, select an archive, choose **Restore to new database**, and
+confirm. Restore history shows the generated `restore_...` database name and
+job result. The copy is created in the same PostgreSQL server, consumes disk
+space, and contains private account and note data. Only restore archives you
+trust: PostgreSQL archives can contain SQL that executes during restoration.
+If a restore fails, the new database may be incomplete. The worker never
+overwrites an existing database or switches the live app. A completed restore
+still needs verification; review the copy and plan a separate cutover before
+changing the live database.
+
 ## Service status and logs
 
 Use **Check status** on the login or notes screen to check whether the API is

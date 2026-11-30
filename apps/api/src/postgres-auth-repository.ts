@@ -111,6 +111,11 @@ export class PostgresAuthRepository implements AuthRepository {
     await this.pool.query('DELETE FROM users WHERE id = $1', [userId]);
   }
 
+  async isAdmin(userId: string): Promise<boolean> {
+    const result = await this.pool.query<{ is_admin: boolean }>('SELECT is_admin FROM users WHERE id = $1', [userId]);
+    return result.rows[0]?.is_admin === true;
+  }
+
   close(): Promise<void> {
     return this.pool.end();
   }

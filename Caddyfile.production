@@ -2,9 +2,22 @@
 	default_sni {$CADDY_HOST}
 }
 
-https://{$CADDY_HOST} {
+https://{$CADDY_HOST}:8443 {
   tls internal
   reverse_proxy web:80 {
     header_up X-Forwarded-For {remote_host}
+  }
+}
+
+https://{$CADDY_HOST} {
+  tls internal
+  @admin path /admin /admin/ /api/admin /api/admin/*
+  handle @admin {
+    respond 404
+  }
+  handle {
+    reverse_proxy web:80 {
+      header_up X-Forwarded-For {remote_host}
+    }
   }
 }

@@ -26,12 +26,15 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 3001
+      ADMIN_ORIGIN: http://localhost:5173
+      BACKUP_DIRECTORY: /backups
       DATABASE_URL: postgresql://cloud_notes:cloud_notes@db:5432/cloud_notes
     ports:
       - "3001:3001"
     volumes:
       - .:/app
       - node_modules:/app/node_modules
+      - ./backups:/backups:ro
     depends_on:
       db:
         condition: service_healthy
