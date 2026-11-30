@@ -32,7 +32,11 @@ services:
       HOST: 0.0.0.0
       PORT: 3001
       TRUSTED_PROXY: 172.29.111.2
+      ADMIN_ORIGIN: https://${CADDY_HOST:?Set CADDY_HOST in .env.production}:8443
+      BACKUP_DIRECTORY: /backups
       DATABASE_URL: postgresql://${POSTGRES_USER:?Set POSTGRES_USER in .env.production}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env.production}
+    volumes:
+      - ${BACKUP_DIRECTORY:-./backups}:/backups:ro
     depends_on:
       db:
         condition: service_healthy
@@ -68,6 +72,7 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "8443:8443"
     volumes:
       - ./Caddyfile.production:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -89,6 +94,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3456000}
       BACKUP_RETRY_SECONDS: ${BACKUP_RETRY_SECONDS:-3600}
+      BACKUP_POLL_SECONDS: ${BACKUP_POLL_SECONDS:-15}
     volumes:
       - ${BACKUP_DIRECTORY:-./backups}:/backups
       - ./scripts/scheduled-backup.sh:/opt/cloud-notes/scheduled-backup.sh:ro

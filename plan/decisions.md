@@ -163,3 +163,21 @@ main commit; require matching local deployment files; create and inspect a
 database archive before pulling images. Run health checks over trusted HTTPS
 after Compose starts. Do not automatically roll back migrations or data if a
 deployment fails.
+
+## 2026-11-30 — Restrict backup administration to explicitly granted roles
+
+Expose the dashboard on the LAN HTTPS admin port, but enforce authorization in
+the API for every request. Accounts have no admin privileges by default; the
+server operator grants or revokes them explicitly. Manual backup actions use an
+origin check, rate limit, and a single-active PostgreSQL job queue processed by
+the backup worker. The API has read-only access to archive metadata and no
+Docker socket or restore capability. Restore remains a separate manual process.
+
+## 2026-11-30 — Restore dashboard selections into new databases only
+
+The dashboard may request an archive restore through the existing role- and
+origin-protected admin API. The backup worker validates the archive name and
+generates a database name from the restore job ID; it never overwrites an
+existing database or changes the live app's connection. Restores share the same
+PostgreSQL instance and must only use trusted archives; a failed job may leave a
+partial copy for the operator to inspect.

@@ -350,3 +350,16 @@ button:not(:disabled):hover {
 .service-status h2 { margin-top: 0; }
 .service-status p { margin: 0.5rem 0; }
 .service-status .status-hint { font-size: 0.85rem; opacity: 0.75; }
+.admin-shell { max-width: 980px; }
+.admin-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.admin-header h1 { font-size: clamp(2.4rem, 6vw, 4rem); }
+.admin-panel { padding: 1.5rem; margin-top: 1rem; }
+.admin-list { list-style: none; margin: 0; padding: 0; }
+.admin-list li { display: grid; gap: 0.35rem; padding: 0.85rem 0; border-top: 1px solid #38506d; overflow-wrap: anywhere; }
+.admin-list span { color: #c5d3e9; }
+.archive-options { border: 0; padding: 0; margin: 0 0 1rem; }
+.archive-options legend { font-weight: 700; margin-bottom: 0.5rem; }
+.archive-option { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.75rem 0; border-top: 1px solid #38506d; overflow-wrap: anywhere; }
+.archive-option input { width: auto; margin-top: 0.3rem; }
+.archive-option span { color: #c5d3e9; }
+@media (max-width: 600px) { .admin-header { flex-direction: column; } }

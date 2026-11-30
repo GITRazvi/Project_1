@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
+import { PostgresAdminBackups } from './admin-backups.js';
 import { runMigrations } from './migrations.js';
 import { PostgresAuthRepository } from './postgres-auth-repository.js';
 import { PostgresNotesRepository } from './postgres-notes-repository.js';
@@ -42,6 +46,48 @@ afterAll(async () => {
 });
 
 describe('Cloud Notes API', () => {
+  it('protects backup administration, validates the origin, and queues only one job', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cloud-notes-admin-test-'));
+    const pool = new Pool({ connectionString: databaseUrl });
+    const backups = new PostgresAdminBackups(databaseUrl!, directory);
+    const adminApp = buildApp({ authRepository, notesRepository, checkDatabase, adminBackups: backups, adminOrigin: 'https://notes.test:8443' });
+    let userId: string | undefined;
+    try {
+      await writeFile(join(directory, 'cloud-notes-20261130-test.dump'), 'test archive');
+      await writeFile(join(directory, 'private.txt'), 'not an archive');
+      expect((await adminApp.inject({ method: 'GET', url: '/api/admin/backups' })).statusCode).toBe(401);
+      expect((await adminApp.inject({ method: 'POST', url: '/api/admin/restores', remoteAddress: '192.0.2.1', payload: { archiveName: 'cloud-notes-20261130-test.dump' } })).statusCode).toBe(401);
+      const registered = await adminApp.inject({ method: 'POST', url: '/api/auth/register', payload: { email: `admin-${randomUUID()}@example.test`, password: 'correct-horse-battery-staple' } });
+      userId = registered.json().id as string;
+      const cookie = sessionCookie(registered);
+      expect((await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } })).statusCode).toBe(403);
+      expect((await adminApp.inject({ method: 'POST', url: '/api/admin/restores', remoteAddress: '192.0.2.2', headers: { cookie }, payload: { archiveName: 'cloud-notes-20261130-test.dump' } })).statusCode).toBe(403);
+      await pool.query('UPDATE users SET is_admin = true WHERE id = $1', [userId]);
+      const list = await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } });
+      expect(list.statusCode).toBe(200);
+      expect(list.headers['cache-control']).toBe('no-store');
+      expect(list.json().archives.map((archive: { name: string }) => archive.name)).toEqual(['cloud-notes-20261130-test.dump']);
+      const badOrigin = await adminApp.inject({ method: 'POST', url: '/api/admin/backups', headers: { cookie, origin: 'https://evil.test', 'content-type': 'application/json' }, payload: {} });
+      expect(badOrigin.statusCode).toBe(403);
+      const goodHeaders = { cookie, origin: 'https://notes.test:8443', 'content-type': 'application/json' };
+      expect((await adminApp.inject({ method: 'POST', url: '/api/admin/backups', headers: goodHeaders, payload: {} })).statusCode).toBe(202);
+      expect((await adminApp.inject({ method: 'POST', url: '/api/admin/backups', headers: goodHeaders, payload: {} })).statusCode).toBe(409);
+      const restoreRequest = (archiveName: string, origin = 'https://notes.test:8443', remoteAddress = '192.0.2.3') => adminApp.inject({ method: 'POST', url: '/api/admin/restores', remoteAddress, headers: { cookie, origin, 'content-type': 'application/json' }, payload: { archiveName } });
+      expect((await restoreRequest('cloud-notes-20261130-test.dump', 'https://evil.test')).statusCode).toBe(403);
+      expect((await restoreRequest('../secret.dump')).statusCode).toBe(400);
+      expect((await restoreRequest('cloud-notes-missing.dump')).statusCode).toBe(404);
+      expect((await restoreRequest('cloud-notes-20261130-test.dump', 'https://notes.test:8443', '192.0.2.4')).statusCode).toBe(202);
+      expect((await restoreRequest('cloud-notes-20261130-test.dump', 'https://notes.test:8443', '192.0.2.4')).statusCode).toBe(409);
+      const restoredList = await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } });
+      expect(restoredList.json().restores).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'pending', archiveName: 'cloud-notes-20261130-test.dump', targetDatabase: expect.stringMatching(/^restore_[0-9a-f]{32}$/) })]));
+      await pool.query('UPDATE users SET is_admin = false WHERE id = $1', [userId]);
+      expect((await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } })).statusCode).toBe(403);
+    } finally {
+      if (userId) { await pool.query('DELETE FROM restore_jobs WHERE requested_by = $1', [userId]); await pool.query('DELETE FROM backup_jobs WHERE requested_by = $1', [userId]); await authRepository.deleteUser(userId); }
+      await adminApp.close(); await backups.close(); await pool.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
   it('registers, logs in, owns notes, and logs out', async () => {
     const email = `ci-${randomUUID()}@example.test`;
     const password = 'correct-horse-battery-staple';

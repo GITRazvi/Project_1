@@ -3,6 +3,7 @@ import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import type { AdminBackups } from './admin-backups.js';
 import type { AuthRepository, User } from './auth.js';
 import type { CreateNoteInput, NotesRepository } from './notes.js';
 
@@ -29,6 +30,8 @@ type BuildAppOptions = {
   authRepository: AuthRepository;
   checkDatabase: () => Promise<void>;
   trustedProxy?: string;
+  adminBackups?: AdminBackups;
+  adminOrigin?: string;
 };
 
 function validateCredentials(body: CredentialsBody): { email: string; password: string } | null {
@@ -60,7 +63,7 @@ function validateCreateNote(body: CreateNoteBody): CreateNoteInput | null {
   return { title, content };
 }
 
-export function buildApp({ notesRepository, authRepository, checkDatabase, trustedProxy }: BuildAppOptions) {
+export function buildApp({ notesRepository, authRepository, checkDatabase, trustedProxy, adminBackups, adminOrigin }: BuildAppOptions) {
   const app = Fastify({ trustProxy: trustedProxy || false, logger: { redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie'] } });
 
   app.register(cookie);
@@ -91,6 +94,14 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
     return user;
   }
 
+  async function requireAdmin(request: FastifyRequest, reply: FastifyReply): Promise<User | null> {
+    reply.header('Cache-Control', 'no-store');
+    const user = await currentUser(request);
+    if (!user) { reply.code(401).send({ message: 'Sign in to continue.' }); return null; }
+    if (!(await authRepository.isAdmin(user.id))) { reply.code(403).send({ message: 'Administrator access required.' }); return null; }
+    return user;
+  }
+
   app.get('/api/health', async () => ({
     status: 'ok',
     service: 'api',
@@ -107,6 +118,62 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
       return reply.code(503).send({ api: 'available', database: 'unavailable' });
     }
   });
+
+  app.get('/api/admin/backups', async (request, reply) => {
+    if (!(await requireAdmin(request, reply))) return;
+    if (!adminBackups) return reply.code(503).send({ message: 'Backup administration is unavailable.' });
+    try {
+      const [archives, jobs, restores] = await Promise.all([adminBackups.listArchives(), adminBackups.listJobs(), adminBackups.listRestores()]);
+      return { archives, jobs, restores };
+    } catch {
+      request.log.error({ event: 'admin_backup_list_failed' }, 'Backup listing failed');
+      return reply.code(503).send({ message: 'Could not load backup information.' });
+    }
+  });
+
+  app.after(() => app.post('/api/admin/backups', {
+    config: { rateLimit: { max: 3, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return;
+    if (!adminOrigin || request.headers.origin !== adminOrigin || request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return reply.code(403).send({ message: 'Request origin is not allowed.' });
+    }
+    if (!adminBackups) return reply.code(503).send({ message: 'Backup administration is unavailable.' });
+    try {
+      if (!(await adminBackups.requestBackup(user.id))) return reply.code(409).send({ message: 'A backup is already queued or running.' });
+      request.log.info({ event: 'admin_backup_requested', userId: user.id }, 'Manual backup requested');
+      return reply.code(202).send({ message: 'Backup queued.' });
+    } catch {
+      request.log.error({ event: 'admin_backup_request_failed' }, 'Backup request failed');
+      return reply.code(503).send({ message: 'Could not queue backup.' });
+    }
+  }));
+
+  app.after(() => app.post<{ Body: { archiveName?: unknown } }>('/api/admin/restores', {
+    config: { rateLimit: { max: 3, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return;
+    if (!adminOrigin || request.headers.origin !== adminOrigin || request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return reply.code(403).send({ message: 'Request origin is not allowed.' });
+    }
+    const archiveName = request.body?.archiveName;
+    if (typeof archiveName !== 'string' || !/^cloud-notes-[A-Za-z0-9-]+\.dump$/.test(archiveName) || archiveName.length > 200) {
+      return reply.code(400).send({ message: 'Choose a valid backup archive.' });
+    }
+    if (!adminBackups) return reply.code(503).send({ message: 'Backup administration is unavailable.' });
+    try {
+      const result = await adminBackups.requestRestore(user.id, archiveName);
+      if (result === 'missing') return reply.code(404).send({ message: 'Backup archive not found.' });
+      if (result === 'busy') return reply.code(409).send({ message: 'A restore is already queued or running.' });
+      request.log.info({ event: 'admin_restore_requested', userId: user.id }, 'Restore to new database requested');
+      return reply.code(202).send({ message: 'Restore queued.' });
+    } catch {
+      request.log.error({ event: 'admin_restore_request_failed' }, 'Restore request failed');
+      return reply.code(503).send({ message: 'Could not queue restore.' });
+    }
+  }));
 
   app.post<{ Body: CredentialsBody }>('/api/auth/register', async (request, reply) => {
     const credentials = validateCredentials(request.body ?? {});
