@@ -181,3 +181,25 @@ generates a database name from the restore job ID; it never overwrites an
 existing database or changes the live app's connection. Restores share the same
 PostgreSQL instance and must only use trusted archives; a failed job may leave a
 partial copy for the operator to inspect.
+# 2026-12-01: Administrator dashboard navigation
+
+Show the dashboard link only for sessions whose account has the administrator
+role, reported by the login and session endpoints. Use port 8443 for HTTPS and
+the existing origin for local HTTP development. The dashboard API still checks
+the current database role for every request, so hiding the link is not the
+authorization boundary.
+
+# 2026-12-01: Account settings
+
+Use the signed-in user's existing password to authorize a password change or
+account deletion. Password changes revoke existing sessions; account deletion
+removes the user's notes and sessions transactionally, including on older
+databases without cascading note deletion. Backups are retained. Email-based
+password recovery remains outside scope because the project has no mail service.
+
+# 2026-12-01: Backup cleanup
+
+Keep the API backup directory read-only and queue confirmed deletions for the
+backup worker. Validate archive names and file types in both the API and worker;
+serialize restore and cleanup requests so they cannot target the same archive
+at once. Record job outcomes and make older archives selectable in the dashboard.

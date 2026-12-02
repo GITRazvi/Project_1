@@ -351,6 +351,11 @@ button:not(:disabled):hover {
 .service-status p { margin: 0.5rem 0; }
 .service-status .status-hint { font-size: 0.85rem; opacity: 0.75; }
 .admin-shell { max-width: 980px; }
+.settings-panel { max-width: 640px; padding: 1.5rem; margin-bottom: 2rem; }
+.settings-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.settings-panel form { margin-bottom: 2rem; }
+.admin-link { display: inline-block; padding: 0.55rem 0.8rem; border-radius: 0.65rem; font-weight: 800; text-align: center; text-decoration: none; }
+.admin-link:hover { filter: brightness(1.08); }
 .admin-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 .admin-header h1 { font-size: clamp(2.4rem, 6vw, 4rem); }
 .admin-panel { padding: 1.5rem; margin-top: 1rem; }

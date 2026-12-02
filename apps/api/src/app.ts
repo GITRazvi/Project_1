@@ -123,8 +123,8 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
     if (!(await requireAdmin(request, reply))) return;
     if (!adminBackups) return reply.code(503).send({ message: 'Backup administration is unavailable.' });
     try {
-      const [archives, jobs, restores] = await Promise.all([adminBackups.listArchives(), adminBackups.listJobs(), adminBackups.listRestores()]);
-      return { archives, jobs, restores };
+      const [archives, jobs, restores, cleanups] = await Promise.all([adminBackups.listArchives(), adminBackups.listJobs(), adminBackups.listRestores(), adminBackups.listCleanups()]);
+      return { archives, jobs, restores, cleanups };
     } catch {
       request.log.error({ event: 'admin_backup_list_failed' }, 'Backup listing failed');
       return reply.code(503).send({ message: 'Could not load backup information.' });
@@ -166,12 +166,33 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
     try {
       const result = await adminBackups.requestRestore(user.id, archiveName);
       if (result === 'missing') return reply.code(404).send({ message: 'Backup archive not found.' });
-      if (result === 'busy') return reply.code(409).send({ message: 'A restore is already queued or running.' });
+      if (result === 'busy') return reply.code(409).send({ message: 'A restore or backup deletion is already queued or running.' });
       request.log.info({ event: 'admin_restore_requested', userId: user.id }, 'Restore to new database requested');
       return reply.code(202).send({ message: 'Restore queued.' });
     } catch {
       request.log.error({ event: 'admin_restore_request_failed' }, 'Restore request failed');
       return reply.code(503).send({ message: 'Could not queue restore.' });
+    }
+  }));
+
+  app.after(() => app.post<{ Body: { archiveName?: unknown } }>('/api/admin/backup-cleanup', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return;
+    if (!adminOrigin || request.headers.origin !== adminOrigin || request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply.code(403).send({ message: 'Request origin is not allowed.' });
+    const archiveName = request.body?.archiveName;
+    if (typeof archiveName !== 'string' || !/^cloud-notes-[A-Za-z0-9-]+\.dump$/.test(archiveName) || archiveName.length > 200) return reply.code(400).send({ message: 'Choose a valid backup archive.' });
+    if (!adminBackups) return reply.code(503).send({ message: 'Backup administration is unavailable.' });
+    try {
+      const result = await adminBackups.requestCleanup(user.id, archiveName);
+      if (result === 'missing') return reply.code(404).send({ message: 'Backup archive not found.' });
+      if (result === 'busy') return reply.code(409).send({ message: 'A restore or backup deletion is already queued or running.' });
+      request.log.info({ event: 'admin_backup_cleanup_requested', userId: user.id, archiveName }, 'Backup deletion requested');
+      return reply.code(202).send({ message: 'Backup deletion queued.' });
+    } catch {
+      request.log.error({ event: 'admin_backup_cleanup_request_failed' }, 'Backup deletion request failed');
+      return reply.code(503).send({ message: 'Could not queue backup deletion.' });
     }
   }));
 
@@ -192,7 +213,7 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
     if (!user) return reply.code(409).send({ message: 'An account with that email already exists.' });
 
     setSessionCookie(reply, await authRepository.createSession(user.id));
-    return reply.code(201).send(user);
+    return reply.code(201).send({ ...user, isAdmin: false });
   });
 
   app.after(() => app.post<{ Body: CredentialsBody }>('/api/auth/login', {
@@ -210,7 +231,7 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
     }
 
     setSessionCookie(reply, await authRepository.createSession(user.id));
-    return { id: user.id, email: user.email, createdAt: user.createdAt };
+    return { id: user.id, email: user.email, createdAt: user.createdAt, isAdmin: await authRepository.isAdmin(user.id) };
   }));
 
   app.post('/api/auth/logout', async (request, reply) => {
@@ -230,8 +251,40 @@ export function buildApp({ notesRepository, authRepository, checkDatabase, trust
 
   app.get('/api/auth/me', async (request, reply) => {
     const user = await currentUser(request);
-    return user ?? reply.code(401).send({ message: 'You are not logged in.' });
+    if (!user) return reply.code(401).send({ message: 'You are not logged in.' });
+    reply.header('Cache-Control', 'no-store');
+    return { ...user, isAdmin: await authRepository.isAdmin(user.id) };
   });
+
+  app.after(() => app.post<{ Body: { currentPassword?: unknown; newPassword?: unknown } }>('/api/account/password', {
+    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { currentPassword, newPassword } = request.body ?? {};
+    if (typeof currentPassword !== 'string' || currentPassword.length > 72 || typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 72 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+      return reply.code(400).send({ message: 'Enter your current password and a new password of 8 to 72 characters (at most 72 UTF-8 bytes).' });
+    }
+    const stored = await authRepository.findUserByEmail(user.email);
+    if (!stored || !(await compare(currentPassword, stored.passwordHash))) return reply.code(403).send({ message: 'Current password is incorrect.' });
+    if (!(await authRepository.changePassword(user.id, stored.passwordHash, await hash(newPassword, 10)))) return reply.code(409).send({ message: 'Account changed; sign in and try again.' });
+    reply.clearCookie(sessionCookieName, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', priority: 'high' });
+    return { message: 'Password changed. Please sign in again.' };
+  }));
+
+  app.after(() => app.post<{ Body: { currentPassword?: unknown } }>('/api/account/delete', {
+    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const password = request.body?.currentPassword;
+    if (typeof password !== 'string' || !password || password.length > 72) return reply.code(400).send({ message: 'Enter your current password.' });
+    const stored = await authRepository.findUserByEmail(user.email);
+    if (!stored || !(await compare(password, stored.passwordHash))) return reply.code(403).send({ message: 'Current password is incorrect.' });
+    if (!(await authRepository.deleteAccount(user.id, stored.passwordHash))) return reply.code(409).send({ message: 'Account changed; sign in and try again.' });
+    reply.clearCookie(sessionCookieName, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', priority: 'high' });
+    return { message: 'Account deleted.' };
+  }));
 
   app.get('/api/notes', async (request, reply) => {
     const user = await requireUser(request, reply);

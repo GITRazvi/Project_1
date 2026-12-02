@@ -15,4 +15,6 @@ export interface AuthRepository {
   findUserBySessionToken(sessionToken: string): Promise<User | null>;
   deleteSessionByToken(sessionToken: string): Promise<void>;
   isAdmin(userId: string): Promise<boolean>;
+  changePassword(userId: string, previousHash: string, newHash: string): Promise<boolean>;
+  deleteAccount(userId: string, passwordHash: string): Promise<boolean>;
 }

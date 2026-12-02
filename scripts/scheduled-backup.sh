@@ -45,6 +45,25 @@ process_restore() {
   fi
 }
 
+process_cleanup() {
+  cleanup_ready=$(sql "SELECT to_regclass('public.backup_cleanup_jobs') IS NOT NULL") || return 1
+  [ "$cleanup_ready" = 't' ] || return 0
+  sql "UPDATE backup_cleanup_jobs SET status='failed', completed_at=NOW(), error_message='Worker stopped; check whether the archive still exists.' WHERE status='running' AND started_at < NOW() - INTERVAL '24 hours'" >/dev/null || return 1
+  cleanup_job=$(sql "UPDATE backup_cleanup_jobs SET status='running', started_at=NOW() WHERE id = (SELECT id FROM backup_cleanup_jobs WHERE status='pending' ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id") || return 1
+  [ -n "$cleanup_job" ] || return 0
+  if ! printf '%s' "$cleanup_job" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then echo 'Invalid cleanup job ID.' >&2; return 1; fi
+  cleanup_name=$(sql "SELECT archive_name FROM backup_cleanup_jobs WHERE id='$cleanup_job' AND status='running'") || return 1
+  cleanup_file="/backups/$cleanup_name"
+  if printf '%s' "$cleanup_name" | grep -Eq '^cloud-notes-[A-Za-z0-9-]+\.dump$' &&
+     [ -f "$cleanup_file" ] && [ ! -L "$cleanup_file" ] && rm -- "$cleanup_file"; then
+    sql "UPDATE backup_cleanup_jobs SET status='completed', completed_at=NOW() WHERE id='$cleanup_job' AND status='running'" >/dev/null || echo 'Could not record backup deletion.' >&2
+    echo "Backup archive deleted: $cleanup_name"
+  else
+    sql "UPDATE backup_cleanup_jobs SET status='failed', completed_at=NOW(), error_message='Archive unavailable or could not be deleted.' WHERE id='$cleanup_job' AND status='running'" >/dev/null || true
+    echo 'Backup deletion failed.' >&2
+  fi
+}
+
 while :; do
   now=$(date +%s)
   if [ "$now" -ge "$next_scheduled" ]; then
@@ -56,6 +75,7 @@ while :; do
     fi
   fi
   process_restore || { sleep "$poll"; continue; }
+  process_cleanup || { sleep "$poll"; continue; }
   # A crashed worker's job becomes retryable after a conservative 24-hour lease.
   sql "UPDATE backup_jobs SET status='failed', completed_at=NOW(), error_message='Worker stopped before completing the backup.' WHERE status='running' AND started_at < NOW() - INTERVAL '24 hours'" >/dev/null || { sleep "$poll"; continue; }
   job=$(sql "UPDATE backup_jobs SET status='running', started_at=NOW() WHERE id = (SELECT id FROM backup_jobs WHERE status='pending' ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id") || { sleep "$poll"; continue; }
