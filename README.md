@@ -3,6 +3,9 @@
 A full-stack TypeScript starter for learning cloud development and version
 control. It contains a React/Vite web app and a Fastify Node.js API.
 
+For a practical overview of running, deploying, backing up, and troubleshooting
+the project, see the [handover and recovery guide](HANDOVER.md).
+
 ## Requirements
 
 - Node.js 20 or newer
@@ -187,7 +190,11 @@ days, and production cookies are sent only over HTTPS.
 
 Every note query includes the authenticated user's ID, so users can view and
 change only their own notes. This first version intentionally does not include
-email verification, password reset, multi-factor authentication, or OAuth.
+email verification, password reset by email, multi-factor authentication, or OAuth.
+Signed-in users can change their password or delete their account from **Account
+settings** after entering their current password. Changing the password signs
+out every session; deleting an account removes its notes and sessions from the
+live database. Existing backups may still contain the deleted data.
 
 Login accepts at most 10 attempts per 15 minutes per client address; all
 attempts count, including successful ones. Further attempts return HTTP 429 with
@@ -257,8 +264,9 @@ delete its database and Caddy certificate authority.
 The dashboard is served over HTTPS on port 8443 at
 `https://<CADDY_HOST>:8443/admin`. The normal HTTPS port does not serve admin
 routes. It shows the five most recent archives, recent jobs, and can queue a
-manual backup or restore a selected archive into a newly named database. It
-does not download or delete backups, overwrite the live database, switch the
+manual backup, restore a selected archive into a newly named database, or queue
+an archive for deletion after confirmation. It does not download backups,
+overwrite the live database, switch the
 app automatically, or expose Docker access.
 
 No account is automatically an administrator. After deploying the new images
@@ -270,7 +278,8 @@ docker compose --env-file .env.production -f compose.production.yaml exec -T api
 ```
 
 Use `revoke` instead of `grant` to remove access. Sign in at the admin URL with
-that account. The app and dashboard share a session on the same hostname, so
+that account, or select **Admin dashboard** in the normal app after signing in
+as an administrator. The app and dashboard share a session on the same hostname, so
 logging out from one also invalidates that session on the other. Clients need
 to trust the same Caddy local CA used by the main app, and the Windows firewall
 may need to allow LAN connections to TCP 8443. Do not forward it on the router.
@@ -281,6 +290,14 @@ backup and one restore can each be queued or running at a time. The backup
 worker polls both queues; if it is stopped, requests can remain pending. Keep a
 single backup worker. An interrupted running job is marked failed after a
 24-hour lease; inspect the worker logs before retrying.
+
+To remove an archive, select it under **Available archives** and choose **Delete
+selected backup**. Use **Show all backups** to select older archives. Confirm
+the filename carefully: deletion is permanent. The worker processes the request
+and **Cleanup history** shows the result. A restore and a deletion cannot be
+queued or running at the same time. If the worker stops, inspect the archive
+and job status before retrying; deletion does not change the live database or
+remove restored databases.
 
 To inspect a backup, select an archive, choose **Restore to new database**, and
 confirm. Restore history shows the generated `restore_...` database name and

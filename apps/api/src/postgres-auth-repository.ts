@@ -111,6 +111,38 @@ export class PostgresAuthRepository implements AuthRepository {
     await this.pool.query('DELETE FROM users WHERE id = $1', [userId]);
   }
 
+  async changePassword(userId: string, previousHash: string, newHash: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3', [newHash, userId, previousHash]);
+      if (result.rowCount !== 1) { await client.query('ROLLBACK'); return false; }
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async deleteAccount(userId: string, passwordHash: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const user = await client.query('SELECT id FROM users WHERE id = $1 AND password_hash = $2 FOR UPDATE', [userId, passwordHash]);
+      if (user.rowCount !== 1) { await client.query('ROLLBACK'); return false; }
+      await client.query('DELETE FROM notes WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM users WHERE id = $1', [userId]);
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+
   async isAdmin(userId: string): Promise<boolean> {
     const result = await this.pool.query<{ is_admin: boolean }>('SELECT is_admin FROM users WHERE id = $1', [userId]);
     return result.rows[0]?.is_admin === true;

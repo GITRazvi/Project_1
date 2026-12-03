@@ -46,6 +46,45 @@ afterAll(async () => {
 });
 
 describe('Cloud Notes API', () => {
+  it('changes passwords, revokes sessions, and deletes only the authenticated account and its notes', async () => {
+    const email = `settings-${randomUUID()}@example.test`;
+    const password = 'correct-horse-battery-staple';
+    const newPassword = 'new-correct-password';
+    let userId: string | undefined;
+    let otherUserId: string | undefined;
+    const pool = new Pool({ connectionString: databaseUrl });
+    try {
+      expect((await app.inject({ method: 'POST', url: '/api/account/delete', payload: { currentPassword: password } })).statusCode).toBe(401);
+      const registered = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { email, password } });
+      userId = registered.json().id;
+      const other = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { email: `other-${randomUUID()}@example.test`, password } });
+      otherUserId = other.json().id;
+      await app.inject({ method: 'POST', url: '/api/notes', headers: { cookie: sessionCookie(other) }, payload: { title: 'Other user', content: 'Keep this note' } });
+      const firstCookie = sessionCookie(registered);
+      const secondLogin = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
+      const secondCookie = sessionCookie(secondLogin);
+      const note = await app.inject({ method: 'POST', url: '/api/notes', headers: { cookie: firstCookie }, payload: { title: 'Private', content: 'Delete with account' } });
+      expect(note.statusCode).toBe(201);
+      expect((await app.inject({ method: 'POST', url: '/api/account/password', headers: { cookie: firstCookie }, payload: { currentPassword: 'wrong-password', newPassword } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie: firstCookie }, payload: { currentPassword: 'wrong-password' } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: '/api/account/password', headers: { cookie: firstCookie }, payload: { currentPassword: password, newPassword: 'short' } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url: '/api/account/password', headers: { cookie: firstCookie }, payload: { currentPassword: password, newPassword } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: firstCookie } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: secondCookie } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } })).statusCode).toBe(401);
+      const loggedIn = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password: newPassword } });
+      expect(loggedIn.statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie: sessionCookie(loggedIn) }, payload: { currentPassword: newPassword } })).statusCode).toBe(200);
+      expect((await pool.query('SELECT id FROM notes WHERE user_id = $1', [userId])).rowCount).toBe(0);
+      expect((await pool.query('SELECT id FROM users WHERE id = $1', [userId])).rowCount).toBe(0);
+      expect((await pool.query('SELECT id FROM notes WHERE user_id = $1', [otherUserId])).rowCount).toBe(1);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: sessionCookie(loggedIn) } })).statusCode).toBe(401);
+    } finally {
+      if (userId) await authRepository.deleteUser(userId);
+      if (otherUserId) { await pool.query('DELETE FROM notes WHERE user_id = $1', [otherUserId]); await authRepository.deleteUser(otherUserId); }
+      await pool.end();
+    }
+  });
   it('protects backup administration, validates the origin, and queues only one job', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cloud-notes-admin-test-'));
     const pool = new Pool({ connectionString: databaseUrl });
@@ -56,13 +95,22 @@ describe('Cloud Notes API', () => {
       await writeFile(join(directory, 'cloud-notes-20261130-test.dump'), 'test archive');
       await writeFile(join(directory, 'private.txt'), 'not an archive');
       expect((await adminApp.inject({ method: 'GET', url: '/api/admin/backups' })).statusCode).toBe(401);
+      expect((await adminApp.inject({ method: 'POST', url: '/api/admin/backup-cleanup', payload: { archiveName: 'cloud-notes-20261130-test.dump' } })).statusCode).toBe(401);
       expect((await adminApp.inject({ method: 'POST', url: '/api/admin/restores', remoteAddress: '192.0.2.1', payload: { archiveName: 'cloud-notes-20261130-test.dump' } })).statusCode).toBe(401);
       const registered = await adminApp.inject({ method: 'POST', url: '/api/auth/register', payload: { email: `admin-${randomUUID()}@example.test`, password: 'correct-horse-battery-staple' } });
       userId = registered.json().id as string;
       const cookie = sessionCookie(registered);
+      expect(registered.json().isAdmin).toBe(false);
+      expect((await adminApp.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json().isAdmin).toBe(false);
       expect((await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } })).statusCode).toBe(403);
+      expect((await adminApp.inject({ method: 'POST', url: '/api/admin/backup-cleanup', headers: { cookie }, payload: { archiveName: 'cloud-notes-20261130-test.dump' } })).statusCode).toBe(403);
       expect((await adminApp.inject({ method: 'POST', url: '/api/admin/restores', remoteAddress: '192.0.2.2', headers: { cookie }, payload: { archiveName: 'cloud-notes-20261130-test.dump' } })).statusCode).toBe(403);
       await pool.query('UPDATE users SET is_admin = true WHERE id = $1', [userId]);
+      const adminSession = await adminApp.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
+      expect(adminSession.json().isAdmin).toBe(true);
+      expect(adminSession.headers['cache-control']).toBe('no-store');
+      const adminLogin = await adminApp.inject({ method: 'POST', url: '/api/auth/login', payload: { email: registered.json().email, password: 'correct-horse-battery-staple' } });
+      expect(adminLogin.json().isAdmin).toBe(true);
       const list = await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } });
       expect(list.statusCode).toBe(200);
       expect(list.headers['cache-control']).toBe('no-store');
@@ -80,10 +128,22 @@ describe('Cloud Notes API', () => {
       expect((await restoreRequest('cloud-notes-20261130-test.dump', 'https://notes.test:8443', '192.0.2.4')).statusCode).toBe(409);
       const restoredList = await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } });
       expect(restoredList.json().restores).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'pending', archiveName: 'cloud-notes-20261130-test.dump', targetDatabase: expect.stringMatching(/^restore_[0-9a-f]{32}$/) })]));
+      const cleanupRequest = (archiveName: string, origin = 'https://notes.test:8443') => adminApp.inject({ method: 'POST', url: '/api/admin/backup-cleanup', headers: { cookie, origin, 'content-type': 'application/json' }, payload: { archiveName } });
+      expect((await cleanupRequest('cloud-notes-20261130-test.dump', 'https://evil.test')).statusCode).toBe(403);
+      expect((await cleanupRequest('../secret.dump')).statusCode).toBe(400);
+      expect((await cleanupRequest('cloud-notes-missing.dump')).statusCode).toBe(404);
+      expect((await cleanupRequest('cloud-notes-20261130-test.dump')).statusCode).toBe(409);
+      await pool.query('DELETE FROM restore_jobs WHERE requested_by = $1', [userId]);
+      expect((await cleanupRequest('cloud-notes-20261130-test.dump')).statusCode).toBe(202);
+      expect((await cleanupRequest('cloud-notes-20261130-test.dump')).statusCode).toBe(409);
+      expect((await restoreRequest('cloud-notes-20261130-test.dump', 'https://notes.test:8443', '192.0.2.5')).statusCode).toBe(409);
+      const cleanupList = await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } });
+      expect(cleanupList.json().cleanups).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'pending', archiveName: 'cloud-notes-20261130-test.dump' })]));
       await pool.query('UPDATE users SET is_admin = false WHERE id = $1', [userId]);
+      expect((await adminApp.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json().isAdmin).toBe(false);
       expect((await adminApp.inject({ method: 'GET', url: '/api/admin/backups', headers: { cookie } })).statusCode).toBe(403);
     } finally {
-      if (userId) { await pool.query('DELETE FROM restore_jobs WHERE requested_by = $1', [userId]); await pool.query('DELETE FROM backup_jobs WHERE requested_by = $1', [userId]); await authRepository.deleteUser(userId); }
+      if (userId) { await pool.query('DELETE FROM backup_cleanup_jobs WHERE requested_by = $1', [userId]); await pool.query('DELETE FROM restore_jobs WHERE requested_by = $1', [userId]); await pool.query('DELETE FROM backup_jobs WHERE requested_by = $1', [userId]); await authRepository.deleteUser(userId); }
       await adminApp.close(); await backups.close(); await pool.end();
       await rm(directory, { recursive: true, force: true });
     }

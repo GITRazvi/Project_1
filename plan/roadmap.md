@@ -30,6 +30,7 @@ continuous integration, and cloud deployment.
   - [x] Add broader UI test coverage.
   - [x] Harden database-backed cookie sessions and cover their security behavior.
   - [x] Limit login attempts and test expired sessions and note ownership.
+  - [x] Add password changes and account deletion to account settings.
 - [ ] 7. Add GitHub Actions for linting, tests, and builds.
   - [x] Add the lint, build, and test GitHub Actions workflow.
   - [ ] Push the updated test suite and inspect its GitHub Actions run.
@@ -43,6 +44,9 @@ continuous integration, and cloud deployment.
   - [x] Add a verified, backup-first home deployment script.
   - [x] Add an authenticated admin dashboard for backup status, listing, and manual backups.
   - [x] Let administrators restore a selected recent archive into a new database.
+  - [x] Add an administrator dashboard link to the signed-in app.
+  - [x] Add confirmed administrator cleanup of backup archives.
+  - [x] Write a project handover and recovery guide.
   - [ ] Apply login limits per LAN device using trusted proxies; verify from two actual devices after deployment.
   - [x] Add note search and tags.
 - [ ] 9. Rebuild selected cloud components on AWS to deepen cloud knowledge.

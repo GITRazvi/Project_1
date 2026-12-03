@@ -1,5 +1,7 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import ServiceStatus from './ServiceStatus';
+import AccountSettings from './AccountSettings';
+import { adminDashboardUrl } from './admin-url';
 
 type Note = {
   id: string;
@@ -14,6 +16,7 @@ type User = {
   id: string;
   email: string;
   createdAt: string;
+  isAdmin: boolean;
 };
 
 type AuthMode = 'login' | 'register';
@@ -38,6 +41,8 @@ function formatDate(isoDate: string): string {
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [accountMessage, setAccountMessage] = useState('');
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
@@ -148,6 +153,17 @@ export default function App() {
     setLoadError(null);
     setSuccessMessage(null);
     resetNoteForm();
+    setShowSettings(false);
+  }
+
+  function finishAccountChange(message: string) {
+    setUser(null);
+    setNotes([]);
+    setSearch('');
+    setShowSettings(false);
+    setPassword('');
+    resetNoteForm();
+    setAccountMessage(message);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -230,6 +246,7 @@ export default function App() {
           <p className="eyebrow">Cloud Notes</p>
           <h1 id="auth-heading">{authMode === 'login' ? 'Welcome back.' : 'Create your space.'}</h1>
           <p className="intro">Your account keeps your notes separate from everyone else’s.</p>
+          {accountMessage && <p className="message success" role="status">{accountMessage}</p>}
           <form onSubmit={handleAuth}>
             <label htmlFor="email">Email</label>
             <input
@@ -284,6 +301,8 @@ export default function App() {
           </div>
           <div className="account-actions">
             <span>{user.email}</span>
+            {user.isAdmin && <a className="secondary-button admin-link" href={adminDashboardUrl(window.location.origin)}>Admin dashboard</a>}
+            <button type="button" className="secondary-button" onClick={() => setShowSettings((open) => !open)}>Account settings</button>
             <button type="button" className="secondary-button" onClick={() => void handleLogout()}>
               Log out
             </button>
@@ -291,6 +310,8 @@ export default function App() {
         </div>
         <p className="intro">Your notes are private to your account and stored in PostgreSQL.</p>
       </header>
+
+      {showSettings && <AccountSettings onClose={() => setShowSettings(false)} onFinished={finishAccountChange} />}
 
       <div className="workspace">
         <section className="composer card" aria-labelledby="new-note-heading">

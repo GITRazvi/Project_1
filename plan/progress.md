@@ -297,3 +297,39 @@
   worker. The API and database were healthy, the admin page returned HTTP 200,
   and the deployed web bundle contained the restore control. These changes are
   still uncommitted and were not deployed from a published CI image.
+
+- Added `FIRST_TIME_PROJECT_WALKTHROUGH.md`, a source-by-source learning
+  guide that presents each authored implementation, test, configuration, and
+  operations file as one complete snippet with an explanation of why it would
+  be created during a first-time build. Generated lockfiles and existing prose
+  documentation are referenced rather than duplicated.
+
+## 2026-12-01
+
+- Started a handover guide covering architecture, operation, deployment, backup
+  recovery, and troubleshooting.
+- Added `HANDOVER.md` and linked it from the README, including the manual CI-to-
+  home deployment flow and instructions for restoring and inspecting a copy.
+- Checked the guide against the Compose configuration, workflow, and scripts;
+  verified referenced files exist and `git diff --check` passes.
+- Started adding an administrator-only dashboard link to the normal app.
+- Added the link for signed-in administrators, using the existing shared
+  session and dashboard port. The API reports the current role on login and
+  session checks; admin endpoints still enforce authorization independently.
+  Verified lint, build, 7 PostgreSQL-backed API tests and 11 web tests. The
+  changes have not been deployed to the home production stack.
+- Started account settings with current-password verification for password
+  changes and account deletion.
+- Added signed-in settings for changing a password and deleting an account;
+  both require the current password and are rate limited. Password changes
+  revoke sessions; deletion explicitly removes notes and sessions, including on
+  older databases without the expected cascade. Existing backups are unchanged.
+  Verified lint, build, 8 database-backed API tests and 13 web tests. The home
+  production stack has not been updated with these changes.
+- Started backup cleanup through the administrator dashboard, retaining the
+  API's read-only backup mount and using the backup worker for deletion.
+- Added confirmed archive deletion, older archive selection and cleanup history.
+  Only administrators can queue a valid listed archive; restore and cleanup
+  requests are mutually exclusive. Verified lint, build, 8 API and 14 web tests,
+  and isolated worker deletion and invalid-path rejection. Removed the test
+  container. The home production stack has not been redeployed.

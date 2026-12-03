@@ -3,7 +3,8 @@ import { type FormEvent, useEffect, useState } from 'react';
 type Archive = { name: string; size: number; modifiedAt: string };
 type Job = { id: string; source: string; status: string; requestedAt: string; completedAt: string | null; fileName: string | null; error: string | null };
 type Restore = { id: string; status: string; requestedAt: string; completedAt: string | null; archiveName: string; targetDatabase: string; error: string | null };
-type Dashboard = { archives: Archive[]; jobs: Job[]; restores: Restore[] };
+type Cleanup = { id: string; status: string; requestedAt: string; archiveName: string; error: string | null };
+type Dashboard = { archives: Archive[]; jobs: Job[]; restores: Restore[]; cleanups: Cleanup[] };
 type View = 'loading' | 'login' | 'forbidden' | 'ready' | 'error';
 
 function displayTime(value: string): string {
@@ -18,6 +19,7 @@ export default function Admin() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [selectedArchive, setSelectedArchive] = useState('');
+  const [showAllArchives, setShowAllArchives] = useState(false);
 
   async function refresh() {
     try {
@@ -36,7 +38,8 @@ export default function Admin() {
   useEffect(() => { void refresh(); }, []);
   useEffect(() => {
     if (!dashboard?.jobs.some((job) => job.status === 'pending' || job.status === 'running') &&
-        !dashboard?.restores?.some((job) => job.status === 'pending' || job.status === 'running')) return;
+        !dashboard?.restores?.some((job) => job.status === 'pending' || job.status === 'running') &&
+        !dashboard?.cleanups?.some((job) => job.status === 'pending' || job.status === 'running')) return;
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
   }, [dashboard]);
@@ -76,6 +79,20 @@ export default function Admin() {
     finally { setBusy(false); }
   }
 
+  async function deleteBackup() {
+    if (!selectedArchive || !window.confirm(`Permanently delete backup "${selectedArchive}"? This cannot be undone.`)) return;
+    setBusy(true); setMessage('');
+    try {
+      const response = await fetch('/api/admin/backup-cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ archiveName: selectedArchive }) });
+      const result = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(result.message ?? 'Could not request backup deletion.');
+      setSelectedArchive('');
+      setMessage('Backup deletion queued. Check cleanup history for the result.');
+      await refresh();
+    } catch (error: unknown) { setMessage(error instanceof Error ? error.message : 'Could not request backup deletion.'); }
+    finally { setBusy(false); }
+  }
+
   async function logout() {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
@@ -107,6 +124,9 @@ export default function Admin() {
   );
   const active = dashboard?.jobs.some((job) => job.status === 'pending' || job.status === 'running');
   const activeRestore = dashboard?.restores?.some((job) => job.status === 'pending' || job.status === 'running');
+  const activeCleanup = dashboard?.cleanups?.some((job) => job.status === 'pending' || job.status === 'running');
+  const visibleArchives = showAllArchives ? dashboard?.archives ?? [] : dashboard?.archives.slice(0, 5) ?? [];
+  const selectedIsVisible = visibleArchives.some((archive) => archive.name === selectedArchive);
   const latest = dashboard?.jobs[0];
   return (
     <main className="app-shell admin-shell">
@@ -120,10 +140,12 @@ export default function Admin() {
       </section>
       <section className="card admin-panel" aria-labelledby="archives-heading">
         <h2 id="archives-heading">Available archives</h2>
-        <p>Choose from the five most recent archives. Restoring creates a separate database and does not change the live app.</p>
+        <p>Choose an archive. Restoring creates a separate database; deleting permanently removes the archive.</p>
         {!dashboard?.archives.length ? <p>No archives found in the backup folder.</p> : <>
-          <fieldset className="archive-options"><legend>Select an archive</legend>{dashboard.archives.slice(0, 5).map((archive) => <label className="archive-option" key={archive.name}><input type="radio" name="archive" value={archive.name} checked={selectedArchive === archive.name} onChange={() => setSelectedArchive(archive.name)} /><span><strong>{archive.name}</strong><br />{(archive.size / 1024).toFixed(1)} KB · {displayTime(archive.modifiedAt)}</span></label>)}</fieldset>
-          <button type="button" onClick={() => void restoreBackup()} disabled={busy || activeRestore || !dashboard.archives.slice(0, 5).some((archive) => archive.name === selectedArchive)}>Restore to new database</button>
+          <fieldset className="archive-options"><legend>Select an archive</legend>{visibleArchives.map((archive) => <label className="archive-option" key={archive.name}><input type="radio" name="archive" value={archive.name} checked={selectedArchive === archive.name} onChange={() => setSelectedArchive(archive.name)} /><span><strong>{archive.name}</strong><br />{(archive.size / 1024).toFixed(1)} KB · {displayTime(archive.modifiedAt)}</span></label>)}</fieldset>
+          {dashboard.archives.length > 5 && <button type="button" className="text-button" onClick={() => { setShowAllArchives(!showAllArchives); setSelectedArchive(''); }}>{showAllArchives ? 'Show recent backups' : 'Show all backups'}</button>}
+          <div className="form-actions"><button type="button" onClick={() => void restoreBackup()} disabled={busy || activeRestore || activeCleanup || !selectedIsVisible}>Restore to new database</button>
+          <button className="delete-button" type="button" onClick={() => void deleteBackup()} disabled={busy || activeRestore || activeCleanup || !selectedIsVisible}>Delete selected backup</button></div>
         </>}
       </section>
       <section className="card admin-panel" aria-labelledby="jobs-heading"><h2 id="jobs-heading">Recent jobs</h2>
@@ -132,6 +154,9 @@ export default function Admin() {
       <section className="card admin-panel" aria-labelledby="restores-heading"><h2 id="restores-heading">Restore history</h2>
         {!dashboard?.restores?.length ? <p>No restores recorded yet.</p> : <ul className="admin-list">{dashboard.restores.map((restore) => <li key={restore.id}><strong>{restore.status} · {restore.targetDatabase}</strong><span>{displayTime(restore.requestedAt)} · {restore.archiveName}{restore.error ? ` · ${restore.error}` : ''}</span></li>)}</ul>}
         <p className="status-hint">Restored copies stay on this server and consume disk space. The app is not switched automatically.</p>
+      </section>
+      <section className="card admin-panel" aria-labelledby="cleanup-heading"><h2 id="cleanup-heading">Cleanup history</h2>
+        {!dashboard?.cleanups?.length ? <p>No backup deletions recorded yet.</p> : <ul className="admin-list">{dashboard.cleanups.map((job) => <li key={job.id}><strong>{job.status} · {job.archiveName}</strong><span>{displayTime(job.requestedAt)}{job.error ? ` · ${job.error}` : ''}</span></li>)}</ul>}
       </section>
     </main>
   );

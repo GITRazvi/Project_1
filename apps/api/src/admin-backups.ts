@@ -6,12 +6,15 @@ import { Pool } from 'pg';
 export type BackupArchive = { name: string; size: number; modifiedAt: string };
 export type BackupJob = { id: string; source: string; status: string; requestedAt: string; completedAt: string | null; fileName: string | null; error: string | null };
 export type RestoreJob = { id: string; status: string; requestedAt: string; completedAt: string | null; archiveName: string; targetDatabase: string; error: string | null };
+export type CleanupJob = { id: string; status: string; requestedAt: string; archiveName: string; error: string | null };
 export interface AdminBackups {
   listArchives(): Promise<BackupArchive[]>;
   listJobs(): Promise<BackupJob[]>;
   requestBackup(userId: string): Promise<boolean>;
   listRestores(): Promise<RestoreJob[]>;
   requestRestore(userId: string, archiveName: string): Promise<'queued' | 'missing' | 'busy'>;
+  listCleanups(): Promise<CleanupJob[]>;
+  requestCleanup(userId: string, archiveName: string): Promise<'queued' | 'missing' | 'busy'>;
 }
 
 export class PostgresAdminBackups implements AdminBackups {
@@ -58,8 +61,35 @@ export class PostgresAdminBackups implements AdminBackups {
     if (!(await this.listArchives()).some((archive) => archive.name === archiveName)) return 'missing';
     const id = randomUUID();
     const target = `restore_${id.replaceAll('-', '')}`;
-    const result = await this.pool.query("INSERT INTO restore_jobs (id, status, requested_by, archive_name, target_database) VALUES ($1, 'pending', $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id", [id, userId, archiveName, target]);
-    return (result.rowCount ?? 0) === 1 ? 'queued' : 'busy';
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(42683219)');
+      const active = await client.query("SELECT 1 FROM backup_cleanup_jobs WHERE status IN ('pending', 'running')");
+      if (active.rowCount) { await client.query('ROLLBACK'); return 'busy'; }
+      const result = await client.query("INSERT INTO restore_jobs (id, status, requested_by, archive_name, target_database) VALUES ($1, 'pending', $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id", [id, userId, archiveName, target]);
+      await client.query('COMMIT');
+      return result.rowCount === 1 ? 'queued' : 'busy';
+    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  }
+
+  async listCleanups(): Promise<CleanupJob[]> {
+    const result = await this.pool.query<{ id: string; status: string; requested_at: Date; archive_name: string; error_message: string | null }>('SELECT id, status, requested_at, archive_name, error_message FROM backup_cleanup_jobs ORDER BY requested_at DESC LIMIT 50');
+    return result.rows.map((row) => ({ id: row.id, status: row.status, requestedAt: row.requested_at.toISOString(), archiveName: row.archive_name, error: row.error_message }));
+  }
+
+  async requestCleanup(userId: string, archiveName: string): Promise<'queued' | 'missing' | 'busy'> {
+    if (!(await this.listArchives()).some((archive) => archive.name === archiveName)) return 'missing';
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(42683219)');
+      const active = await client.query("SELECT 1 FROM restore_jobs WHERE status IN ('pending', 'running')");
+      if (active.rowCount) { await client.query('ROLLBACK'); return 'busy'; }
+      const result = await client.query("INSERT INTO backup_cleanup_jobs (id, status, requested_by, archive_name) VALUES ($1, 'pending', $2, $3) ON CONFLICT DO NOTHING RETURNING id", [randomUUID(), userId, archiveName]);
+      await client.query('COMMIT');
+      return result.rowCount === 1 ? 'queued' : 'busy';
+    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
   }
 
   close(): Promise<void> { return this.pool.end(); }
